@@ -1,7 +1,7 @@
-# dtheme — Inspiration-driven adaptive desktop theme engine
+# dtheme — V-native adaptive desktop theme engine & OKLab wallpaper classifier
 # Builds `dtheme`, packages the Firefox `dtheme` WebExtension, and installs
 # binaries, native messaging manifests, templates, and state links.
-# Dependencies: cc, make, stb (Arch: `pacman -S stb`), python3
+# Dependencies: v (V compiler), make, python3; optional: imagemagick (WebP)
 
 PREFIX        ?= $(HOME)/.local
 THEME_DIR     ?= $(HOME)/.config/theme
@@ -9,25 +9,24 @@ HYPR_DIR      ?= $(HOME)/.config/hypr
 MOZ_HOSTS_1   := $(HOME)/.mozilla/native-messaging-hosts
 MOZ_HOSTS_2   := $(HOME)/.config/mozilla/native-messaging-hosts
 
-CC            ?= cc
-CFLAGS        ?= -O2 -Wall -Wextra -std=c11
+V             ?= v
+VFLAGS        ?= -prod
 
-SRCS          := src/main.c src/color.c src/config.c src/template.c src/system.c
-HDRS          := src/dtheme.h
+V_SRCS        := $(wildcard src/*.v)
 BIN_OUT       := build/dtheme
 XPI_OUT       := build/dtheme.xpi
 
-.PHONY: all xpi install install-firefox install-templates links reload clean
+.PHONY: all xpi install install-templates install-firefox links reload check clean
 
 all: $(BIN_OUT) $(XPI_OUT)
 
-$(BIN_OUT): $(SRCS) $(HDRS)
+$(BIN_OUT): $(V_SRCS) v.mod
 	@mkdir -p build
-	$(CC) $(CFLAGS) -Isrc -o $@ $(SRCS) -lm
+	$(V) $(VFLAGS) src -o $@
 
 $(XPI_OUT): firefox/extension/manifest.json firefox/extension/background.js
 	@mkdir -p build
-	@python3 -c 'import zipfile, os; \
+	@python3 -c 'import zipfile; \
 		z = zipfile.ZipFile("$(XPI_OUT)", "w", zipfile.ZIP_DEFLATED); \
 		z.write("firefox/extension/manifest.json", "manifest.json"); \
 		z.write("firefox/extension/background.js", "background.js"); \
@@ -65,6 +64,10 @@ links:
 
 reload:
 	$(PREFIX)/bin/dtheme apply
+
+check: $(BIN_OUT)
+	@awk 'ENDFILE { if (FNR > 281) { printf "FAIL: %s has %d lines (max 281)\n", FILENAME, FNR; err = 1 } } END { exit err }' src/*.v
+	@echo "OK: all V source files <= 281 lines and build succeeded"
 
 clean:
 	rm -rf build

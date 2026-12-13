@@ -3,23 +3,26 @@
 
 [theme]
 # Inspiration theme preset (built-in or ~/.config/theme/presets/<name>.toml)
-# Built-ins:
-#   vercel-black, nord, catppuccin, tokyo-night, gruvbox,
-#   rose-pine, dracula, kanagawa, everforest, one-dark
+# Built-ins (14):
+#   vercel-black, nord, catppuccin, tokyo-night, gruvbox, rose-pine, dracula,
+#   kanagawa, everforest, one-dark, solarized, monokai, ayu, oxocarbon
 inspiration = "vercel-black"
 
 # Global fallback inspiration strength:
 #   0.00 = 100% active wallpaper adaptation
 #   1.00 = 100% inspiration preset color
-strength = 0.50
+strength = 1.00
+
+# Directory scanned by `dtheme classify` and `dtheme match-wallpaper`
+wallpaper_dir = "~/Pictures/Wallpapers"
 
 [strength]
 # Group defaults (applied to all colors in each group unless overridden below)
 surfaces = 1.00    # background, surface, surface_variant, outline, outline_variant
 text = 1.00        # foreground, on_surface, on_surface_variant
-accents = 0.00     # primary, secondary, tertiary
+accents = 0.65     # primary, secondary, tertiary
 semantic = 0.65    # error, warning, success
-ansi = 0.00        # color0..color15
+ansi = 0.45        # color0..color15
 
 # Per-color inspiration strength overrides (uncomment any color to fine-tune):
 # background = 1.00
@@ -30,14 +33,14 @@ ansi = 0.00        # color0..color15
 # on_surface_variant = 1.00
 # outline = 1.00
 # outline_variant = 1.00
-# primary = 0.00
-# secondary = 0.00
-# tertiary = 0.00
+# primary = 0.65
+# secondary = 0.65
+# tertiary = 0.65
 # error = 0.65
 # warning = 0.65
 # success = 0.65
 # color0 = 1.00
-# color4 = 0.25
+# color4 = 0.45
 
 [templates]
 firefox = { template = "firefox-theme.json", target = "~/.config/theme/firefox/theme.json" }

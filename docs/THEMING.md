@@ -1,108 +1,109 @@
 # dtheme Theming Guide
 
-This guide documents how **dtheme** generates inspiration-driven adaptive color palettes and synchronizes surfaces, accents, typography, and live themes across **Hyprland**, **Quickshell**, **SDDM**, **GTK3/GTK4**, **Qt5/Qt6**, **Ghostty**, **Firefox**, **Spotifast**, **Zapfast**, **Vicinae**, and companion apps.
+This guide documents how **dtheme (`2.0.0-v`, written in V)** generates inspiration-driven adaptive color palettes, classifies wallpapers into theme families using **OKLab** perceptual color math, and synchronizes live themes across **Quickshell**, **Hyprland**, **Ghostty**, **Firefox**, **GTK 3/4**, **Qt 5/6**, **Spotifast**, **Zapfast**, **Hyprlock**, and **SDDM**.
 
 For CLI commands, installation, and repository layout, see [README.md](../README.md).
 
 ---
 
-## 1. Design System: Inspiration + Wallpaper Adaptation
+## 1. Design System: Inspiration Presets + OKLab Wallpaper Adaptation
 
-The theme engine (`src/color.c`) combines **named inspiration theme presets** with **perceptual CAM16/HCT wallpaper extraction**:
+The color engine (`src/color.v`, `src/image_extract.v`, `src/image_classify.v`, `src/templates.v`) combines **14 curated built-in theme presets** with **OKLab perceptual wallpaper extraction and blending**.
 
-### 1.1 Built-in Inspiration Presets
+### 1.1 Built-in Inspiration Presets (14)
 
-Every preset ships with both **dark** and **light** palettes (`background`, `foreground`, `surface`, `on_surface`, `surface_variant`, `on_surface_variant`, `outline`, `outline_variant`, `inverse_surface`, `inverse_on_surface`, `primary`, `secondary`, `tertiary`, `error`, `warning`, `success`, and `color0`–`color15`):
+Every preset ships with both **dark** and **light** palettes (`background`, `foreground`, `surface`, `on_surface`, `surface_variant`, `on_surface_variant`, `outline`, `outline_variant`, `primary`, `secondary`, `tertiary`, `error`, `warning`, `success`), with `on_*` contrast pairs and ANSI `color0`–`color15` derived automatically:
 
-- `vercel-black` *(default)* — Pitch-black `#050505` / `#0a0a0a` / `#141414` dark and `#fafafa` / `#ffffff` light surfaces.
-- `nord` — Polar Night, Snow Storm, Frost, and Aurora.
-- `catppuccin` — Mocha (dark) and Latte (light).
-- `tokyo-night` — Tokyo Night (dark) and Tokyo Day (light).
-- `gruvbox` — Warm retro Gruvbox Dark & Light.
-- `rose-pine` — Rose Pine Main (dark) and Dawn (light).
-- `dracula` — Dracula (dark) and Alucard (light).
-- `kanagawa` — Kanagawa Wave (dark) and Lotus (light).
-- `everforest` — Everforest Dark & Light.
-- `one-dark` — Atom One Dark & One Light.
+| Preset | Character |
+| --- | --- |
+| `vercel-black` *(default)* | Pure pitch-black `#050505` / `#0a0a0a` / `#141414` dark and `#fafafa` / `#ffffff` light surfaces |
+| `nord` | Arctic north-bluish Polar Night, Snow Storm, Frost & Aurora |
+| `catppuccin` | Soothing pastel Catppuccin Mocha (dark) and Latte (light) |
+| `tokyo-night` | Deep indigo neon Tokyo Night (dark) and Tokyo Day (light) |
+| `gruvbox` | Warm retro groove Gruvbox Dark & Light |
+| `rose-pine` | Natural pine & Soho vibes — Main (dark) and Dawn (light) |
+| `dracula` | High-contrast Dracula (dark) and Alucard (light) |
+| `kanagawa` | Hokusai Great Wave inspired Wave (dark) and Lotus (light) |
+| `everforest` | Comfortable forest-green medium-contrast Dark & Light |
+| `one-dark` | Atom One Dark & One Light developer palette |
+| `solarized` | Precision CIELAB Solarized Dark & Light |
+| `monokai` | Classic Monokai Pro charcoal & neon accents |
+| `ayu` | Clean warm-gold Ayu Mirage/Dark & Ayu Light |
+| `oxocarbon` | IBM Carbon deep obsidian with magenta & cyan pops |
 
-You can also add custom presets as `~/.config/theme/presets/<name>.toml` (use `dtheme preset export <name>` to scaffold one).
-
-### 1.2 Wallpaper Extraction
-
-1. The active wallpaper is downsampled to `64×64` via `stb_image`, quantized in 15-bit RGB, and scored in **CAM16** hue/chroma space.
-2. Up to three distinct hues (separated by `>= 28°`) become the wallpaper's `primary`, `secondary`, and `tertiary` accents.
-3. Each wallpaper accent is solved near its **sRGB chroma cusp** (`adaptive_accent_solve`) so accents stay deep and rich instead of washing out into chalky pastels.
-4. **Monochrome detection**: If less than `1.5%` of the wallpaper has chromatic pixels (`chroma >= 8`), the wallpaper falls back to crisp monochrome accents.
-
-### 1.3 Per-Color Inspiration Strength (`0.00` – `1.00`)
-
-Every color in the final palette is blended between its **wallpaper-derived value (`0.00`)** and the **inspiration preset value (`1.00`)**:
-
-| Category | Keys | Blending Method |
-| --- | --- | --- |
-| **Surfaces** | `background`, `surface`, `surface_variant`, `outline`, `outline_variant` | Gamma-correct linear sRGB mix between a wallpaper-tinted neutral (at the preset's tonal lightness) and the preset surface. At `1.00`, neutral ladders stay 100% pure (e.g., `#050505` for `vercel-black`, `#2e3440` for `nord`). |
-| **Text** | `foreground` (`on_background`), `on_surface`, `on_surface_variant` | Gamma-correct linear sRGB mix preserving high contrast. |
-| **Accents** | `primary`, `secondary`, `tertiary` | Perceptual **CAM16/HCT** shortest-arc hue, chroma, and lightness interpolation between the wallpaper cusp accent and the preset accent. Containers (`*_container`) and `on_*` contrast tokens (`L* >= 62` threshold) are solved from the final blended accent. |
-| **Semantic** | `error`, `warning`, `success` | Hue-harmonized toward the wallpaper dominant hue with rotation capped at `(1 - strength) * 24°`, preserving unmistakable red/yellow/green semantics while feeling cohesive. |
-| **ANSI** | `color0` – `color15` | Neutral slots (`0, 7, 8, 15`) blend in linear sRGB; chromatic slots blend perceptually in CAM16/HCT. |
-
-Resolution precedence for any color key:
-1. Explicit per-color override in `[strength]` (e.g., `primary = 0.35`, `background = 0.85`, `color4 = 0.50`)
-2. Group default in `[strength]` (`surfaces`, `text`, `accents`, `semantic`, `ansi`)
-3. Global fallback `strength` in `[theme]`
-4. Built-in defaults (`surfaces=1.00`, `text=1.00`, `accents=0.00`, `semantic=0.65`, `ansi=0.00`)
+Custom presets live in `~/.config/theme/presets/<name>.toml` (scaffold one with `dtheme preset export <name>`).
 
 ---
 
-## 2. Template Engine Reference
+### 1.2 Wallpaper Feature Extraction (`src/image_extract.v`)
 
-Templates live in `~/.config/theme/templates/` and are registered in `~/.config/theme/config.toml` under `[templates]`:
+1. **Fast Native Decoding**: PNG, JPEG, and BMP images load directly via V's built-in `stbi` module and stride-sample up to `~48×48` pixels; `.webp` (or any fallback format) decodes via `magick <path> -thumbnail 64x64! -depth 8 rgb:-`.
+2. **OKLab Conversion**: Every sampled sRGB pixel converts through gamma-linear sRGB into **OKLab `(L, a, b)`** (`src/color.v`).
+3. **Dominant Background Estimation**: A 10-bucket lightness histogram identifies the dominant lightness band; pixels within `±1` bucket are weighted by `1 / (1 + 6 * chroma)` so muted backdrop regions dominate over bright focal highlights.
+4. **Hue-Binned Accent Extraction**: Chromatic pixels (`chroma > 0.035`, `0.12 < L < 0.94`) accumulate into **18 OKLab hue bins** weighted by `chroma^1.35`. Up to 4 distinct accents are selected, enforcing a minimum OKLab Euclidean distance of `0.085` between chosen accents.
+5. **Persistent Feature Index**: Batch operations cache extracted `WallpaperFeatures` (`mtime`, `size`, `avg_l`, `avg_chroma`, `bg_hex`, `accents`) in `~/.cache/dtheme/wallpaper-index.json`, skipping unchanged files on subsequent runs.
+
+---
+
+### 1.3 Wallpaper-to-Theme Classification & Matching (`src/image_classify.v`)
+
+`dtheme classify` and `dtheme match-wallpaper` score any `(wallpaper, preset, mode)` tuple by perceptual distance in OKLab:
+
+1. **Background Distance (`d_bg`, weight `0.48`)**: Minimum OKLab distance from the wallpaper's dominant background (`bg_hex`) to the preset's `background` or `surface_variant`.
+2. **Accent Distance (`d_acc`, weight `0.52`)**: Average best-match OKLab distance across the preset's `primary`, `secondary`, and `tertiary` against the wallpaper's extracted accents.
+3. **Mode Luminance Penalty (`mode_pen`)**: Penalizes bright wallpapers (`avg_l > 0.62`) in `dark` mode and dark wallpapers (`avg_l < 0.42`) in `light` mode (`0.9 × excess`).
+4. **Style Bias (`style_adj`)**:
+   - `vercel-black` favors monochrome/low-chroma wallpapers (`avg_chroma < 0.035`) and penalizes heavily saturated scenes.
+   - Warm families (`gruvbox`, `ayu`) receive a slight bonus for warm positive OKLab `b` accents; cool families (`nord`, `tokyo-night`) receive a slight bonus for cool negative `b` accents.
+5. **Final Score**:
+   `dist = max(0, 0.48*d_bg + 0.52*d_acc + mode_pen + style_adj)`
+   `score = clamp01(exp(-dist * 3.1)) * 100.0` (0–100%).
+
+When running `dtheme preset set <NAME> --match-wallpaper`, `dtheme` scores every image in `wallpaper_dir` (default `~/Pictures/Wallpapers`), switches `awww` to the highest-scoring wallpaper, and renders all templates in one step.
+
+---
+
+### 1.4 Per-Color Inspiration Strength (`0.00` – `1.00`)
+
+Every role blends perceptually in **OKLab** (`blend_oklab`) between its **wallpaper-derived value (`0.00`)** and the **inspiration preset value (`1.00`)**:
+
+| Group | Keys | Default Strength | Notes |
+| --- | --- | --- | --- |
+| `surfaces` | `background`, `surface`, `surface_variant`, `outline`, `outline_variant` | `1.00` | Wallpaper backgrounds are tone-mapped into dark (`L*0.25 + 0.08`) or light (`0.95 + L*0.03`) neutral ranges before blending. |
+| `text` | `foreground`, `on_surface`, `on_surface_variant` | `1.00` | High-contrast neutral inks. |
+| `accents` | `primary`, `secondary`, `tertiary`, `cursor` | `0.55` (`0.65` from `init`) | Post-blend contrast is enforced by `ensure_accent_contrast()` (`>= 3.2:1` against `surface`, iterating up to `3.6:1` in OKLab lightness). Note: `preset set` lifts `accents` to `0.75` if currently `< 0.55` so switching presets stays clearly recognizable. |
+| `semantic` | `error`, `warning`, `success` | `0.65` | Contrast-checked against `surface`. |
+| `ansi` | `color0`–`color15` | `0.45` | Derived from blended surfaces, accents, and semantic roles (`color9`–`color14` bright variants lightened in dark mode / darkened in light mode). |
+
+Resolution precedence (`src/config.v`):
+1. Explicit per-color key in `[strength]` (e.g. `primary = 0.35`)
+2. Group default in `[strength]` (`surfaces`, `text`, `accents`, `semantic`, `ansi`)
+3. Global fallback `strength` in `[theme]`
+
+Automatic `on_*` tokens (`on_primary`, `on_error`, `on_warning`, `on_success`) are picked by `best_on_color()` comparing WCAG contrast ratio against `#fafafa` vs `#0c0c0e`.
+
+---
+
+## 2. Template Engine Reference (`src/templates.v`)
+
+Templates live in `~/.config/theme/templates/` and are registered under `[templates]` in `~/.config/theme/config.toml`:
 
 ```toml
 [templates]
 my_app = { template = "my-app.conf", target = "~/.config/my-app/colors.conf" }
 ```
 
-Paths starting with `~/` expand to `$HOME/`. Every rendered file is written atomically via temp file + `rename()`.
+Paths starting with `~/` expand to `$HOME/`. Every rendered file is written atomically via `<target>.tmp.<pid>` + rename.
 
 ### 2.1 Available Variables (`{{name}}`)
 
-#### Core Surfaces & Text
-
-| Variable | Role |
+| Group | Variables |
 | --- | --- |
-| `background` | Deepest canvas / root backdrop |
-| `foreground` / `on_background` | Primary text on `background` |
-| `surface` | Panels, popups, cards, bars |
-| `on_surface` | High-emphasis text on `surface` |
-| `surface_variant` | Elevated controls, inputs, hover fills |
-| `on_surface_variant` | Secondary / muted labels and icons |
-| `outline` | Strong borders and inactive dividers |
-| `outline_variant` | Hairline 1px borders and separators |
-| `inverse_surface` | Inverted tooltips / badges |
-| `inverse_on_surface` | Text on `inverse_surface` |
-| `shadow` / `scrim` | Drop shadows and modal scrims |
-
-#### Accents & Semantic Roles
-
-| Role Group | Variables |
-| --- | --- |
-| Primary | `primary` (also `cursor`), `on_primary`, `primary_container`, `on_primary_container`, `inverse_primary` |
-| Secondary | `secondary`, `on_secondary`, `secondary_container`, `on_secondary_container` |
-| Tertiary | `tertiary`, `on_tertiary`, `tertiary_container`, `on_tertiary_container` |
-| Error | `error`, `on_error`, `error_container`, `on_error_container` |
-| Warning | `warning`, `on_warning`, `warning_container`, `on_warning_container` |
-| Success | `success`, `on_success`, `success_container`, `on_success_container` |
-
-#### Terminal ANSI Palette & Metadata
-
-| Variable | Meaning |
-| --- | --- |
-| `color0` – `color15` | 16-color inspiration-blended ANSI palette |
-| `mode` / `base` | Current appearance mode: `"dark"` or `"light"` |
-| `inspiration` / `preset` | Active inspiration preset name (e.g., `"vercel-black"`, `"nord"`) |
-| `wallpaper` | Absolute path of the active wallpaper image |
-| `#rrggbb` | Hex literal usable as the base of a filter expression |
+| **Metadata** | `inspiration`, `mode` (`"dark"` or `"light"`) |
+| **Surfaces & Text** | `background`, `foreground`, `cursor`, `surface`, `on_surface`, `surface_variant`, `on_surface_variant`, `outline`, `outline_variant` |
+| **Accents** | `primary`, `on_primary`, `secondary`, `tertiary` |
+| **Semantic** | `error`, `on_error`, `warning`, `on_warning`, `success`, `on_success` |
+| **ANSI (16)** | `color0` – `color15` |
 
 ### 2.2 Template Filters (`{{var | filter}}`)
 
@@ -110,52 +111,31 @@ Filters chain left-to-right with `|`:
 
 | Filter | Example | Output |
 | --- | --- | --- |
-| `strip` | `{{primary \| strip}}` | Strips leading `#` (`458e3b`) — ideal for Hyprland `0xff...` or Fuzzel `...ff` |
-| `lighten(t)` | `{{background \| lighten(0.05)}}` | Linearly mixes `t` (`0.0..1.0`) toward `#ffffff` |
-| `darken(t)` | `{{primary \| darken(0.20)}}` | Linearly mixes `t` (`0.0..1.0`) toward `#000000` |
+| `strip` | `{{primary \| strip}}` | Strips leading `#` (`0070f3`) — ideal for Hyprland `0xff...` or Fuzzel `...ff` |
+| `rgb` | `{{primary \| rgb}}` | Decimal RGB triplet (`0,112,243`) |
+| `rgba(a)` | `{{surface \| rgba(0.85)}}` | CSS `rgba(10, 10, 10, 0.85)` |
+| `lighten(t)` | `{{background \| lighten(0.05)}}` | Mixes `t` (`0.0..1.0`) toward `#ffffff` |
+| `darken(t)` | `{{primary \| darken(0.20)}}` | Mixes `t` (`0.0..1.0`) toward `#000000` |
 | `blend(other, t)` | `{{surface \| blend(primary, 0.12)}}` | Mixes `t` (`0.0..1.0`, default `0.5`) toward another variable or `#hex` |
 
 ---
 
-## 3. Registered Applications & Reload Mechanisms
+## 3. Registered Applications & Live Reload
 
-Run `dtheme templates` at any time for the live list.
+Run `dtheme templates` to inspect active entries. After rendering all templates and updating `~/.cache/dtheme/colors.json`, `notify_clients()` dispatches live reloads:
 
-| Target | Template | Output File | Live Reload |
-| --- | --- | --- | --- |
-| **Quickshell** | `palette.json.template` | `~/.config/quickshell/palette.json` | `FileView` watch + `quickshell ipc call theme reload` |
-| **Hyprland** | `colors-hyprland.lua` | `~/.config/hypr/conf/colors.lua` | `hyprctl reload` |
-| **Ghostty** | `ghostty` | `~/.config/ghostty/colors` | `SIGUSR2` sent to every `ghostty` PID |
-| **Firefox** | `firefox-theme.json` | `~/.config/theme/firefox/theme.json` | `dtheme` WebExtension + `dtheme-host` (`inotify`) |
-| **GTK 3 / 4** | `gtk3.css`, `gtk4.css` | `~/.config/gtk-{3,4}.0/colors-material.css` | GSettings `gtk-theme` + `color-scheme` (applied last) |
-| **Qt 5 / 6** | `qtct.conf` | `~/.config/qt{5,6}ct/colors/MaterialYou.conf` | Read on Qt app startup / palette reload |
-| **Waybar** | `waybar.css` | `~/.config/waybar/colors.css` | In-place touch for GIO watcher |
-| **SwayNC** | `swaync.css` | `~/.config/swaync/style.css` | CSS file watch |
-| **Fuzzel** | `fuzzel.ini` | `~/.config/fuzzel/fuzzel.ini` | Loaded on each invocation |
-| **Spotifast** | `spotifast.json` | `~/.config/spotifast/themes/dtheme.json` | `spotifast reload-themes` |
-| **Zapfast** | `zapfast.json` | `~/.config/zapfast/themes/dtheme.json` | File watch (`dtheme` custom theme) |
-| **Vicinae** | `vicinae.toml` | `~/.local/share/vicinae/themes/dtheme.toml` | `vicinae theme set dtheme` |
-| **Hyprlock** | `hyprlock.conf` | `~/.config/hypr/hyprlock.conf` | Fallback locker config |
-| **SDDM** | Built-in `sync_sddm_assets()` | `/var/lib/sddm-quickshell/{theme.conf,wallpaper,face}` | Synced on every apply & via `dtheme sync-sddm` |
+- **Quickshell**: `quickshell ipc call theme reload` + `FileView` watching `~/.config/quickshell/palette.json`
+- **Hyprland**: `hyprctl reload` (reloads `~/.config/hypr/conf/colors.lua`)
+- **Ghostty**: `pkill -USR2 ghostty` (live terminal color reload)
+- **Firefox**: `dtheme-host` watches `~/.config/theme/firefox/theme.json` via `inotify` and pushes to the `dtheme` WebExtension
+- **GTK / Desktop Portal**: `gsettings set org.gnome.desktop.interface color-scheme prefer-dark|prefer-light`
+- **SDDM**: `dtheme sync-sddm [IMAGE]` copies the active wallpaper into `/var/lib/sddm-quickshell/wallpaper`
 
 ---
 
-## 4. Runtime Pipeline & Order of Operations
+## 4. How to Add a New Themed App
 
-When `dtheme` applies a theme (under exclusive lock `~/.cache/dtheme/apply.lock`), it runs in strict order:
-
-1. **Compute Cache Key**: Hash `(version, wallpaper path, mtime, size, mode, preset name + mtime, all 30 effective per-color strengths)` and check `~/.cache/dtheme/colors.json`.
-2. **Extract & Solve Palette** (on cache miss): Extract wallpaper hue clusters in CAM16/HCT and blend each role against the active inspiration preset according to its configured strength.
-3. **Render All Templates Atomically**: Write every entry in `[templates]` via temp file + `rename()`.
-4. **Sync SDDM Assets**: If `/var/lib/sddm-quickshell` is writable, atomically update `wallpaper`, `face`, and `theme.conf`.
-5. **Notify Running Clients**: Waybar, Ghostty, Quickshell, Hyprland, Spotifast, and Vicinae; Firefox updates live via `dtheme-host`.
-6. **Flip GSettings LAST**: `gsettings set org.gnome.desktop.interface gtk-theme ...` followed by `color-scheme`. Running GSettings last prevents GTK from reloading stale CSS before templates finish writing.
-
----
-
-## 5. How to Add a New Themed App
-
-1. Create a template in `~/.config/theme/templates/my-app.conf`:
+1. Create `~/.config/theme/templates/my-app.conf`:
    ```ini
    [colors]
    background = {{background}}
@@ -163,40 +143,22 @@ When `dtheme` applies a theme (under exclusive lock `~/.cache/dtheme/apply.lock`
    foreground = {{foreground}}
    accent = {{primary}}
    accent_raw = {{primary | strip}}
+   tint = {{surface | blend(primary, 0.12)}}
    border = {{outline_variant}}
    ```
 2. Register it in `~/.config/theme/config.toml` under `[templates]`:
    ```toml
    my_app = { template = "my-app.conf", target = "~/.config/my-app/theme.conf" }
    ```
-3. Include it in the app's config and test with:
+3. Render and test:
    ```sh
    dtheme apply
    dtheme templates
    ```
-4. *(Optional)* If the app requires an explicit reload signal or CLI call, add it to `notify_clients()` in `~/Projects/dtheme/src/system.c` and run `make -C ~/Projects/dtheme install`.
+4. *(Optional)* If your app needs an explicit reload signal, add it to `notify_clients()` in `src/templates.v` and run `make install`.
 
 ---
 
-## 6. Quickshell Theming (`Theme.qml` & `Config.qml`)
+## 5. Quickshell Integration (`Theme.qml`)
 
-Quickshell components bind to two singletons:
-
-- **`Theme`** (`~/.config/quickshell/Theme.qml`):
-  - Exposes every color token (`Theme.background`, `Theme.surface`, `Theme.surface_variant`, `Theme.foreground`, `Theme.on_surface`, `Theme.on_surface_variant`, `Theme.primary`, `Theme.on_primary`, `Theme.secondary`, `Theme.outline`, `Theme.outline_variant`, `Theme.error`, `Theme.warning`, `Theme.success`, `Theme.color0`–`Theme.color15`).
-  - Tracks `Theme.mode`, `Theme.isDark`, and `Theme.inspiration`.
-  - Exposes `Theme.alpha(color, opacity)`, `Theme.toggleMode()`, `Theme.setMode(m)`, `Theme.setPreset(name)`, `Theme.setStrength(key, value)`, `Theme.applyWallpaper(path)`, and `Theme.reapply()`.
-- **`Config`** (`~/.config/quickshell/Config.qml`):
-  - Controls `fontFamily`, `fontScale`, `cornerRadius`, `barHeight`, `barMargin`, `barTransparent`, and `barSmartContrast`.
-
----
-
-## 7. SDDM Lockscreen Sync
-
-The custom SDDM theme (`quickshell-lock` in `sddm/quickshell-lock/`, installed to `/usr/share/sddm/themes/quickshell-lock/`) mirrors live assets into `/var/lib/sddm-quickshell/` (mode `2775`, group `wheel`, files `0644`):
-
-- `/var/lib/sddm-quickshell/wallpaper` — current active wallpaper image
-- `/var/lib/sddm-quickshell/face` — copy of `~/.face` avatar if present
-- `/var/lib/sddm-quickshell/theme.conf` — active palette colors, `mode`, `inspiration`, `fontFamily`, and `cornerRadius`
-
-Run `dtheme sync-sddm` after changing Quickshell typography or corner radius to sync immediately.
+`~/.config/quickshell/Theme.qml` watches `~/.config/quickshell/palette.json` and `~/.config/theme/state/mode`, derives Material 3 Expressive surface/container ladders (including `surfaceContainerLowest`..`Highest`, `primaryContainer`, `on_primary_container`, `secondaryContainer`, `tertiaryContainer`, `errorContainer`), and integrates with `dtheme` for preset switching, wallpaper matching (`--match-wallpaper`), strength tuning, and dark/light/auto switching.
