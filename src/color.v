@@ -16,55 +16,39 @@ pub:
 	b f64
 }
 
-pub fn clamp01(v f64) f64 {
-	if v < 0.0 {
-		return 0.0
-	}
-	if v > 1.0 {
-		return 1.0
-	}
-	return v
+pub fn clamp01(value f64) f64 {
+	return math.clamp(value, 0.0, 1.0)
 }
 
 pub fn parse_hex(raw string) Rgb {
-	mut s := raw.trim_space()
-	if s.starts_with('#') {
-		s = s[1..]
+	hex := raw.trim_space().trim_left('#')
+	if hex.len == 3 {
+		r := hex_nibble(hex[0])
+		g := hex_nibble(hex[1])
+		b := hex_nibble(hex[2])
+		return Rgb{(r << 4) | r, (g << 4) | g, (b << 4) | b}
 	}
-	if s.len == 3 {
-		r := hex_byte('${s[0].ascii_str()}${s[0].ascii_str()}')
-		g := hex_byte('${s[1].ascii_str()}${s[1].ascii_str()}')
-		b := hex_byte('${s[2].ascii_str()}${s[2].ascii_str()}')
-		return Rgb{r, g, b}
-	}
-	if s.len >= 6 {
+	if hex.len >= 6 {
 		return Rgb{
-			r: hex_byte(s[0..2])
-			g: hex_byte(s[2..4])
-			b: hex_byte(s[4..6])
+			r: hex_byte(hex[0], hex[1])
+			g: hex_byte(hex[2], hex[3])
+			b: hex_byte(hex[4], hex[5])
 		}
 	}
-	return Rgb{0, 0, 0}
+	return Rgb{}
 }
 
 fn hex_nibble(ch u8) u8 {
-	if ch >= `0` && ch <= `9` {
-		return ch - `0`
+	return match ch {
+		`0`...`9` { ch - `0` }
+		`a`...`f` { 10 + (ch - `a`) }
+		`A`...`F` { 10 + (ch - `A`) }
+		else { 0 }
 	}
-	if ch >= `a` && ch <= `f` {
-		return 10 + (ch - `a`)
-	}
-	if ch >= `A` && ch <= `F` {
-		return 10 + (ch - `A`)
-	}
-	return 0
 }
 
-fn hex_byte(pair string) u8 {
-	if pair.len < 2 {
-		return 0
-	}
-	return (hex_nibble(pair[0]) << 4) | hex_nibble(pair[1])
+fn hex_byte(hi u8, lo u8) u8 {
+	return (hex_nibble(hi) << 4) | hex_nibble(lo)
 }
 
 pub fn (c Rgb) to_hex() string {
@@ -75,16 +59,13 @@ pub fn (c Rgb) to_hex_strip() string {
 	return '${c.r:02x}${c.g:02x}${c.b:02x}'
 }
 
-fn srgb_to_linear(u u8) f64 {
-	v := f64(u) / 255.0
-	if v <= 0.04045 {
-		return v / 12.92
-	}
-	return math.pow((v + 0.055) / 1.055, 2.4)
+fn srgb_to_linear(channel u8) f64 {
+	v := f64(channel) / 255.0
+	return if v <= 0.04045 { v / 12.92 } else { math.pow((v + 0.055) / 1.055, 2.4) }
 }
 
-fn linear_to_srgb(v f64) u8 {
-	c := clamp01(v)
+fn linear_to_srgb(linear f64) u8 {
+	c := clamp01(linear)
 	s := if c <= 0.0031308 { 12.92 * c } else { 1.055 * math.pow(c, 1.0 / 2.4) - 0.055 }
 	return u8(math.round(clamp01(s) * 255.0))
 }
@@ -94,13 +75,9 @@ pub fn (c Rgb) to_oklab() Oklab {
 	g := srgb_to_linear(c.g)
 	b := srgb_to_linear(c.b)
 
-	l := 0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b
-	m := 0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b
-	s := 0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b
-
-	l_ := math.cbrt(l)
-	m_ := math.cbrt(m)
-	s_ := math.cbrt(s)
+	l_ := math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b)
+	m_ := math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b)
+	s_ := math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b)
 
 	return Oklab{
 		l: 0.2104542553 * l_ + 0.7936177850 * m_ - 0.0040720468 * s_
@@ -139,29 +116,31 @@ pub fn oklab_dist(x Oklab, y Oklab) f64 {
 	return math.sqrt(dl * dl + da * da + db * db)
 }
 
-pub fn blend_rgb(a Rgb, b Rgb, t f64) Rgb {
-	k := clamp01(t)
+pub fn blend_rgb(from Rgb, to Rgb, weight f64) Rgb {
+	t := clamp01(weight)
+	inv := 1.0 - t
 	return Rgb{
-		r: u8(math.round(f64(a.r) * (1.0 - k) + f64(b.r) * k))
-		g: u8(math.round(f64(a.g) * (1.0 - k) + f64(b.g) * k))
-		b: u8(math.round(f64(a.b) * (1.0 - k) + f64(b.b) * k))
+		r: u8(math.round(f64(from.r) * inv + f64(to.r) * t))
+		g: u8(math.round(f64(from.g) * inv + f64(to.g) * t))
+		b: u8(math.round(f64(from.b) * inv + f64(to.b) * t))
 	}
 }
 
-pub fn blend_oklab(a Rgb, b Rgb, t f64) Rgb {
-	k := clamp01(t)
-	if k <= 0.0001 {
-		return a
+pub fn blend_oklab(from Rgb, to Rgb, weight f64) Rgb {
+	t := clamp01(weight)
+	if t <= 0.0001 {
+		return from
 	}
-	if k >= 0.9999 {
-		return b
+	if t >= 0.9999 {
+		return to
 	}
-	oa := a.to_oklab()
-	ob := b.to_oklab()
+	inv := 1.0 - t
+	a := from.to_oklab()
+	b := to.to_oklab()
 	return Oklab{
-		l: oa.l * (1.0 - k) + ob.l * k
-		a: oa.a * (1.0 - k) + ob.a * k
-		b: oa.b * (1.0 - k) + ob.b * k
+		l: a.l * inv + b.l * t
+		a: a.a * inv + b.a * t
+		b: a.b * inv + b.b * t
 	}.to_rgb()
 }
 
@@ -174,15 +153,14 @@ pub fn darken_rgb(c Rgb, amount f64) Rgb {
 }
 
 pub fn rel_luminance(c Rgb) f64 {
-	return 0.2126 * srgb_to_linear(c.r) + 0.7152 * srgb_to_linear(c.g) + 0.0722 * srgb_to_linear(c.b)
+	return 0.2126 * srgb_to_linear(c.r) + 0.7152 * srgb_to_linear(c.g) +
+		0.0722 * srgb_to_linear(c.b)
 }
 
 pub fn contrast_ratio(a Rgb, b Rgb) f64 {
 	la := rel_luminance(a)
 	lb := rel_luminance(b)
-	hi := if la > lb { la } else { lb }
-	lo := if la < lb { la } else { lb }
-	return (hi + 0.05) / (lo + 0.05)
+	return (math.max(la, lb) + 0.05) / (math.min(la, lb) + 0.05)
 }
 
 pub fn best_on_color(bg Rgb) Rgb {
@@ -192,22 +170,22 @@ pub fn best_on_color(bg Rgb) Rgb {
 }
 
 pub fn ensure_accent_contrast(accent Rgb, surface Rgb, is_dark bool) Rgb {
-	mut cur := accent
-	if contrast_ratio(cur, surface) >= 3.2 {
-		return cur
+	if contrast_ratio(accent, surface) >= 3.2 {
+		return accent
 	}
-	mut o := cur.to_oklab()
+	mut current := accent
+	mut lab := current.to_oklab()
 	target_l := if is_dark { 0.72 } else { 0.44 }
 	for _ in 0 .. 12 {
-		if contrast_ratio(cur, surface) >= 3.6 {
+		if contrast_ratio(current, surface) >= 3.6 {
 			break
 		}
-		o = Oklab{
-			l: o.l * 0.78 + target_l * 0.22
-			a: o.a * 0.96
-			b: o.b * 0.96
+		lab = Oklab{
+			l: lab.l * 0.78 + target_l * 0.22
+			a: lab.a * 0.96
+			b: lab.b * 0.96
 		}
-		cur = o.to_rgb()
+		current = lab.to_rgb()
 	}
-	return cur
+	return current
 }

@@ -5,154 +5,124 @@ import math
 import os
 
 pub fn load_or_extract_all(cfg DthemeConfig, dir string) []WallpaperFeatures {
-	mut cache := WallpaperCache{
-		version: 1
-		entries: map[string]WallpaperFeatures{}
-	}
-	if txt := os.read_file(cfg.wp_index_cache) {
-		if decoded := json2.decode[WallpaperCache](txt) {
-			if decoded.version == 1 {
-				cache = decoded
-			}
-		}
-	}
-
+	mut cache := load_wallpaper_cache(cfg.wp_index_cache)
 	paths := discover_wallpapers(dir)
-	mut out := []WallpaperFeatures{cap: paths.len}
+	mut features := []WallpaperFeatures{cap: paths.len}
 	mut dirty := false
 
-	for p in paths {
-		st := os.stat(p) or { continue }
-		if p in cache.entries {
-			cached := cache.entries[p]
-			if cached.mtime == st.mtime && cached.size == st.size && cached.bg_hex.len > 0 {
-				out << cached
+	for path in paths {
+		stat := os.stat(path) or { continue }
+		if cached := cache.entries[path] {
+			if cached.mtime == stat.mtime && cached.size == stat.size && cached.bg_hex.len > 0 {
+				features << cached
 				continue
 			}
 		}
-		if feat := extract_wallpaper_features(p) {
-			cache.entries[p] = feat
-			out << feat
+		if feat := extract_wallpaper_features(path) {
+			cache.entries[path] = feat
+			features << feat
 			dirty = true
 		}
 	}
 
 	if dirty {
-		encoded := json2.encode(cache, prettify: true)
-		atomic_write(cfg.wp_index_cache, encoded) or {}
+		atomic_write(cfg.wp_index_cache, json2.encode(cache, prettify: true)) or {}
 	}
-	return out
+	return features
+}
+
+fn load_wallpaper_cache(path string) WallpaperCache {
+	if txt := os.read_file(path) {
+		if decoded := json2.decode[WallpaperCache](txt) {
+			if decoded.version == 1 {
+				return decoded
+			}
+		}
+	}
+	return WallpaperCache{
+		version: 1
+		entries: map[string]WallpaperFeatures{}
+	}
+}
+
+fn style_bias(preset_name string, feat WallpaperFeatures, wp_accents []Oklab) f64 {
+	match preset_name {
+		'vercel-black' {
+			return if feat.avg_chroma < 0.035 { -0.06 } else { feat.avg_chroma * 0.55 }
+		}
+		'gruvbox', 'ayu' {
+			return if wp_accents.len > 0 && wp_accents[0].b > 0.04 { -0.025 } else { 0.0 }
+		}
+		'nord', 'tokyo-night' {
+			return if wp_accents.len > 0 && wp_accents[0].b < -0.03 { -0.025 } else { 0.0 }
+		}
+		else {
+			return 0.0
+		}
+	}
 }
 
 pub fn score_wallpaper_for_preset(feat WallpaperFeatures, preset ThemePreset, mode string) ThemeMatch {
-	vp := if mode == 'light' { preset.light } else { preset.dark }
-	p_bg := parse_hex(vp.background).to_oklab()
-	p_sv := parse_hex(vp.surface_variant).to_oklab()
-	p_acc := [
-		parse_hex(vp.primary).to_oklab(),
-		parse_hex(vp.secondary).to_oklab(),
-		parse_hex(vp.tertiary).to_oklab(),
+	variant := if mode == 'light' { preset.light } else { preset.dark }
+	preset_bg := parse_hex(variant.background).to_oklab()
+	preset_sv := parse_hex(variant.surface_variant).to_oklab()
+	preset_accents := [
+		parse_hex(variant.primary).to_oklab(),
+		parse_hex(variant.secondary).to_oklab(),
+		parse_hex(variant.tertiary).to_oklab(),
 	]
 
 	wp_bg := parse_hex(feat.bg_hex).to_oklab()
-	d_bg1 := oklab_dist(wp_bg, p_bg)
-	d_bg2 := oklab_dist(wp_bg, p_sv)
-	d_bg := if d_bg1 < d_bg2 { d_bg1 } else { d_bg2 }
+	bg_dist := math.min(oklab_dist(wp_bg, preset_bg), oklab_dist(wp_bg, preset_sv))
 
-	mut mode_pen := 0.0
+	mut mode_penalty := 0.0
 	if mode == 'dark' && feat.avg_l > 0.62 {
-		mode_pen = (feat.avg_l - 0.62) * 0.9
+		mode_penalty = (feat.avg_l - 0.62) * 0.9
 	} else if mode == 'light' && feat.avg_l < 0.42 {
-		mode_pen = (0.42 - feat.avg_l) * 0.9
+		mode_penalty = (0.42 - feat.avg_l) * 0.9
 	}
 
-	mut wp_acc := []Oklab{cap: feat.accents.len}
-	for hx in feat.accents {
-		wp_acc << parse_hex(hx).to_oklab()
-	}
-
-	mut acc_sum := 0.0
-	for pa in p_acc {
+	wp_accents := feat.accents.map(parse_hex(it).to_oklab())
+	mut accent_dist_sum := 0.0
+	for target in preset_accents {
 		mut best := 1.0
-		for wa in wp_acc {
-			d := oklab_dist(pa, wa)
-			if d < best {
-				best = d
-			}
+		for candidate in wp_accents {
+			best = math.min(best, oklab_dist(target, candidate))
 		}
-		acc_sum += best
+		accent_dist_sum += best
 	}
-	d_acc := acc_sum / f64(p_acc.len)
+	accent_dist := accent_dist_sum / f64(preset_accents.len)
 
-	mut style_adj := 0.0
-	if preset.name == 'vercel-black' {
-		if feat.avg_chroma < 0.035 {
-			style_adj = -0.06
-		} else {
-			style_adj = feat.avg_chroma * 0.55
-		}
-	} else if preset.name == 'gruvbox' || preset.name == 'ayu' {
-		if wp_acc.len > 0 && wp_acc[0].b > 0.04 {
-			style_adj = -0.025
-		}
-	} else if preset.name == 'nord' || preset.name == 'tokyo-night' {
-		if wp_acc.len > 0 && wp_acc[0].b < -0.03 {
-			style_adj = -0.025
-		}
-	}
-
-	dist := math.max(0.0, d_bg * 0.48 + d_acc * 0.52 + mode_pen + style_adj)
+	bias := style_bias(preset.name, feat, wp_accents)
+	dist := math.max(0.0, bg_dist * 0.48 + accent_dist * 0.52 + mode_penalty + bias)
 	score := clamp01(math.exp(-dist * 3.1)) * 100.0
 
 	return ThemeMatch{
-		theme: preset.name
-		mode: mode
-		score: math.round(score * 10.0) / 10.0
-		distance: math.round(dist * 1000.0) / 1000.0
-		wallpaper: feat.path
-		bg_hex: feat.bg_hex
+		theme:      preset.name
+		mode:       mode
+		score:      math.round(score * 10.0) / 10.0
+		distance:   math.round(dist * 1000.0) / 1000.0
+		wallpaper:  feat.path
+		bg_hex:     feat.bg_hex
 		accent_hex: if feat.accents.len > 0 { feat.accents[0] } else { feat.bg_hex }
 	}
 }
 
 pub fn classify_wallpaper(feat WallpaperFeatures, presets []ThemePreset, forced_mode string) []ThemeMatch {
-	mode := if forced_mode == 'dark' || forced_mode == 'light' {
+	mode := if forced_mode in ['dark', 'light'] {
 		forced_mode
 	} else if feat.avg_l >= 0.54 {
 		'light'
 	} else {
 		'dark'
 	}
-	mut matches := []ThemeMatch{cap: presets.len}
-	for p in presets {
-		matches << score_wallpaper_for_preset(feat, p, mode)
-	}
-	matches.sort_with_compare(fn (a &ThemeMatch, b &ThemeMatch) int {
-		if a.score > b.score {
-			return -1
-		}
-		if a.score < b.score {
-			return 1
-		}
-		return 0
-	})
+	mut matches := presets.map(score_wallpaper_for_preset(feat, it, mode))
+	matches.sort(a.score > b.score)
 	return matches
 }
 
 pub fn find_best_wallpaper_for_preset(cfg DthemeConfig, preset ThemePreset, mode string, dir string) []ThemeMatch {
-	feats := load_or_extract_all(cfg, dir)
-	mut matches := []ThemeMatch{cap: feats.len}
-	for f in feats {
-		matches << score_wallpaper_for_preset(f, preset, mode)
-	}
-	matches.sort_with_compare(fn (a &ThemeMatch, b &ThemeMatch) int {
-		if a.score > b.score {
-			return -1
-		}
-		if a.score < b.score {
-			return 1
-		}
-		return 0
-	})
+	mut matches := load_or_extract_all(cfg, dir).map(score_wallpaper_for_preset(it, preset, mode))
+	matches.sort(a.score > b.score)
 	return matches
 }

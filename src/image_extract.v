@@ -4,6 +4,17 @@ import math
 import os
 import stbi
 
+#pkgconfig libwebp
+#include <webp/decode.h>
+
+fn C.WebPDecodeRGB(data &u8, data_size uint, width &int, height &int) &u8
+fn C.WebPFree(ptr voidptr)
+
+const hue_bin_count = 18
+const lightness_buckets = 10
+const max_accents = 4
+const min_accent_distance = 0.085
+
 pub struct WallpaperFeatures {
 pub mut:
 	path       string
@@ -32,10 +43,28 @@ mut:
 	entries map[string]WallpaperFeatures
 }
 
+struct HueBin {
+mut:
+	weight f64
+	sum_l  f64
+	sum_a  f64
+	sum_b  f64
+}
+
 pub fn is_wallpaper_file(path string) bool {
-	low := path.to_lower()
-	return low.ends_with('.png') || low.ends_with('.jpg') || low.ends_with('.jpeg')
-		|| low.ends_with('.webp') || low.ends_with('.bmp')
+	ext := os.file_ext(path).to_lower()
+	return ext in ['.png', '.jpg', '.jpeg', '.webp', '.bmp']
+}
+
+pub fn discover_wallpapers(dir string) []string {
+	mut found := []string{}
+	root := expand_tilde(dir)
+	if !os.is_dir(root) {
+		return found
+	}
+	walk_wallpapers(root, mut found)
+	found.sort()
+	return found
 }
 
 fn walk_wallpapers(dir string, mut out []string) {
@@ -53,204 +82,154 @@ fn walk_wallpapers(dir string, mut out []string) {
 	}
 }
 
-pub fn discover_wallpapers(dir string) []string {
-	mut out := []string{}
-	root := expand_tilde(dir)
-	if !os.is_dir(root) {
-		return out
-	}
-	walk_wallpapers(root, mut out)
-	out.sort()
-	return out
-}
-
-fn sample_pixels_rgb(path string) ![]Rgb {
-	low := path.to_lower()
-	if !low.ends_with('.webp') {
-		if img := stbi.load(path, desired_channels: 3) {
-			defer {
-				img.free()
+fn stride_sample_rgb(data &u8, width int, height int) []Rgb {
+	step_x := if width > 48 { width / 48 } else { 1 }
+	step_y := if height > 48 { height / 48 } else { 1 }
+	mut pixels := []Rgb{cap: 2500}
+	for y := 0; y < height; y += step_y {
+		for x := 0; x < width; x += step_x {
+			idx := (y * width + x) * 3
+			unsafe {
+				pixels << Rgb{data[idx], data[idx + 1], data[idx + 2]}
 			}
-			w := img.width
-			h := img.height
-			if w > 0 && h > 0 {
-				step_x := if w > 48 { w / 48 } else { 1 }
-				step_y := if h > 48 { h / 48 } else { 1 }
-				mut pixels := []Rgb{cap: 2500}
-				data := unsafe { img.data }
-				for y := 0; y < h; y += step_y {
-					for x := 0; x < w; x += step_x {
-						idx := (y * w + x) * 3
-						unsafe {
-							pixels << Rgb{
-								r: data[idx]
-								g: data[idx + 1]
-								b: data[idx + 2]
-							}
-						}
-					}
-				}
-				return pixels
-			}
-		}
-	}
-
-	res := os.exec(['magick', path, '-thumbnail', '64x64!', '-depth', '8', 'rgb:-'])
-	if res.exit_code != 0 {
-		return error('failed to decode image ${path}')
-	}
-	raw := res.output.bytes()
-	if raw.len < 3 {
-		return error('empty rgb stream for ${path}')
-	}
-	n := raw.len / 3
-	mut pixels := []Rgb{cap: n}
-	for i := 0; i < n; i++ {
-		pixels << Rgb{
-			r: raw[i * 3]
-			g: raw[i * 3 + 1]
-			b: raw[i * 3 + 2]
 		}
 	}
 	return pixels
 }
 
-struct HueBin {
-mut:
-	weight f64
-	sum_l  f64
-	sum_a  f64
-	sum_b  f64
+fn decode_webp_rgb(path string) ![]Rgb {
+	bytes := os.read_bytes(path)!
+	if bytes.len == 0 {
+		return error('empty webp file ${path}')
+	}
+	mut width := 0
+	mut height := 0
+	data := C.WebPDecodeRGB(bytes.data, uint(bytes.len), &width, &height)
+	if data == unsafe { nil } || width <= 0 || height <= 0 {
+		if data != unsafe { nil } {
+			C.WebPFree(data)
+		}
+		return error('failed to decode webp ${path}')
+	}
+	defer {
+		C.WebPFree(data)
+	}
+	return stride_sample_rgb(data, width, height)
+}
+
+fn sample_pixels_rgb(path string) ![]Rgb {
+	if os.file_ext(path).to_lower() == '.webp' {
+		return decode_webp_rgb(path)
+	}
+	if img := stbi.load(path, desired_channels: 3) {
+		defer {
+			img.free()
+		}
+		if img.width > 0 && img.height > 0 {
+			return stride_sample_rgb(unsafe { img.data }, img.width, img.height)
+		}
+	}
+	return decode_webp_rgb(path) or { return error('failed to decode image ${path}') }
+}
+
+fn lightness_bucket(l f64) int {
+	return int(math.clamp(l * f64(lightness_buckets), 0.0, f64(lightness_buckets - 1)))
+}
+
+fn estimate_background(samples []Oklab, hist []int, avg_l f64) Oklab {
+	mut dominant := 0
+	for i in 1 .. hist.len {
+		if hist[i] > hist[dominant] {
+			dominant = i
+		}
+	}
+	mut weight_sum := 0.0
+	mut sum_l := 0.0
+	mut sum_a := 0.0
+	mut sum_b := 0.0
+	for sample in samples {
+		if math.abs(lightness_bucket(sample.l) - dominant) <= 1 {
+			weight := 1.0 / (1.0 + sample.chroma() * 6.0)
+			weight_sum += weight
+			sum_l += sample.l * weight
+			sum_a += sample.a * weight
+			sum_b += sample.b * weight
+		}
+	}
+	if weight_sum <= 0.0 {
+		return Oklab{avg_l, 0.0, 0.0}
+	}
+	return Oklab{sum_l / weight_sum, sum_a / weight_sum, sum_b / weight_sum}
+}
+
+fn select_accents(bins []HueBin, fallback Oklab) []string {
+	mut order := []int{len: bins.len, init: index}
+	order.sort_with_compare(fn [bins] (a &int, b &int) int {
+		if bins[*a].weight > bins[*b].weight {
+			return -1
+		}
+		return if bins[*a].weight < bins[*b].weight { 1 } else { 0 }
+	})
+
+	mut chosen := []Oklab{cap: max_accents}
+	for idx in order {
+		bin := bins[idx]
+		if bin.weight <= 0.001 || chosen.len >= max_accents {
+			break
+		}
+		candidate := Oklab{bin.sum_l / bin.weight, bin.sum_a / bin.weight, bin.sum_b / bin.weight}
+		if chosen.all(oklab_dist(candidate, it) >= min_accent_distance) {
+			chosen << candidate
+		}
+	}
+
+	if chosen.len == 0 {
+		return [fallback.to_rgb().to_hex()]
+	}
+	return chosen.map(it.to_rgb().to_hex())
 }
 
 pub fn extract_wallpaper_features(path string) !WallpaperFeatures {
-	st := os.stat(path)!
+	stat := os.stat(path)!
 	pixels := sample_pixels_rgb(path)!
 	if pixels.len == 0 {
 		return error('no pixels in ${path}')
 	}
 
 	mut sum_l := 0.0
-	mut sum_c := 0.0
-	mut l_hist := []int{len: 10, init: 0}
-	mut ok_pixels := []Oklab{cap: pixels.len}
-	mut bins := []HueBin{len: 18}
+	mut sum_chroma := 0.0
+	mut hist := []int{len: lightness_buckets}
+	mut samples := []Oklab{cap: pixels.len}
+	mut bins := []HueBin{len: hue_bin_count}
 
 	for px in pixels {
-		o := px.to_oklab()
-		ok_pixels << o
-		c := o.chroma()
-		sum_l += o.l
-		sum_c += c
+		lab := px.to_oklab()
+		chroma := lab.chroma()
+		samples << lab
+		sum_l += lab.l
+		sum_chroma += chroma
+		hist[lightness_bucket(lab.l)]++
 
-		mut lb := int(o.l * 10.0)
-		if lb < 0 {
-			lb = 0
-		}
-		if lb > 9 {
-			lb = 9
-		}
-		l_hist[lb]++
-
-		if c > 0.035 && o.l > 0.12 && o.l < 0.94 {
-			mut angle := o.hue_rad() + math.pi
-			mut bi := int(angle / (2.0 * math.pi) * 18.0) % 18
-			if bi < 0 {
-				bi += 18
-			}
-			w := math.pow(c, 1.35)
-			bins[bi].weight += w
-			bins[bi].sum_l += o.l * w
-			bins[bi].sum_a += o.a * w
-			bins[bi].sum_b += o.b * w
+		if chroma > 0.035 && lab.l > 0.12 && lab.l < 0.94 {
+			normalized_hue := (lab.hue_rad() + math.pi) / (2.0 * math.pi)
+			bin_idx := (int(normalized_hue * f64(hue_bin_count)) + hue_bin_count) % hue_bin_count
+			weight := math.pow(chroma, 1.35)
+			bins[bin_idx].weight += weight
+			bins[bin_idx].sum_l += lab.l * weight
+			bins[bin_idx].sum_a += lab.a * weight
+			bins[bin_idx].sum_b += lab.b * weight
 		}
 	}
 
 	avg_l := sum_l / f64(pixels.len)
-	avg_c := sum_c / f64(pixels.len)
-
-	mut best_lb := 0
-	for i := 1; i < 10; i++ {
-		if l_hist[i] > l_hist[best_lb] {
-			best_lb = i
-		}
-	}
-	mut bg_w := 0.0
-	mut bg_l := 0.0
-	mut bg_a := 0.0
-	mut bg_b := 0.0
-	for o in ok_pixels {
-		mut lb := int(o.l * 10.0)
-		if lb < 0 {
-			lb = 0
-		}
-		if lb > 9 {
-			lb = 9
-		}
-		if math.abs(lb - best_lb) <= 1 {
-			w := 1.0 / (1.0 + o.chroma() * 6.0)
-			bg_w += w
-			bg_l += o.l * w
-			bg_a += o.a * w
-			bg_b += o.b * w
-		}
-	}
-	bg_ok := if bg_w > 0.0 {
-		Oklab{bg_l / bg_w, bg_a / bg_w, bg_b / bg_w}
-	} else {
-		Oklab{avg_l, 0.0, 0.0}
-	}
-
-	mut bin_indices := []int{len: 18, init: index}
-	bin_indices.sort_with_compare(fn [bins] (a &int, b &int) int {
-		wa := bins[*a].weight
-		wb := bins[*b].weight
-		if wa > wb {
-			return -1
-		}
-		if wa < wb {
-			return 1
-		}
-		return 0
-	})
-
-	mut chosen := []Oklab{}
-	for bi in bin_indices {
-		if bins[bi].weight <= 0.001 || chosen.len >= 4 {
-			break
-		}
-		cand := Oklab{
-			l: bins[bi].sum_l / bins[bi].weight
-			a: bins[bi].sum_a / bins[bi].weight
-			b: bins[bi].sum_b / bins[bi].weight
-		}
-		mut too_close := false
-		for prev in chosen {
-			if oklab_dist(cand, prev) < 0.085 {
-				too_close = true
-				break
-			}
-		}
-		if !too_close {
-			chosen << cand
-		}
-	}
-
-	mut accent_hexes := []string{}
-	for c in chosen {
-		accent_hexes << c.to_rgb().to_hex()
-	}
-	if accent_hexes.len == 0 {
-		accent_hexes << bg_ok.to_rgb().to_hex()
-	}
-
+	bg := estimate_background(samples, hist, avg_l)
 	return WallpaperFeatures{
-		path: path
-		mtime: st.mtime
-		size: st.size
-		avg_l: avg_l
-		avg_chroma: avg_c
-		bg_hex: bg_ok.to_rgb().to_hex()
-		accents: accent_hexes
+		path:       path
+		mtime:      stat.mtime
+		size:       stat.size
+		avg_l:      avg_l
+		avg_chroma: sum_chroma / f64(pixels.len)
+		bg_hex:     bg.to_rgb().to_hex()
+		accents:    select_accents(bins, bg)
 	}
 }
