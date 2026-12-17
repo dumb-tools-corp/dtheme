@@ -4,7 +4,7 @@ V-native adaptive desktop theme engine and OKLab wallpaper classifier.
 
 ## Install
 
-Requires `v`, `libwebp`, and `make`.
+Requires `v`, `libwebp`, `libturbojpeg`, `libpng`, and `make`.
 
 ```sh
 make install

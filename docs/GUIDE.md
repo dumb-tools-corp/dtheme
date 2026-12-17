@@ -61,7 +61,7 @@ Built-ins: `vercel-black`, `nord`, `catppuccin`, `tokyo-night`, `gruvbox`, `rose
 
 ## Wallpaper Classification
 
-`dtheme` decodes PNG/JPEG/BMP via `stbi` and WebP natively via `libwebp`, extracts dominant background and hue-binned accents in OKLab, and caches features in `~/.cache/dtheme/wallpaper-index.json`.
+`dtheme` decodes PNG via `libpng`, JPEG via `libturbojpeg`, WebP via `libwebp`, and BMP via `stbi`, extracts dominant background and hue-binned accents in OKLab in parallel, and caches features in `~/.cache/dtheme/wallpaper-index.json`.
 
 ```sh
 dtheme classify ~/Pictures/Wallpapers/sample.webp
